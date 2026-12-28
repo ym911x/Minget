@@ -4,7 +4,7 @@
 
 `v1.0.0` 的基线已冻结在 [../archive/v1.0/](../archive/v1.0/README.md)，不在本目录。
 
-当前版本 [1.6.13](1.6.13/RELEASE_NOTES.md) 修复 Gemini 刷新，新增手动点火和官方图标。
+最新正式版 [1.6.13](1.6.13/PUBLICATION.md) 修复 Gemini 刷新，新增手动点火和官方图标。
 
 ## 状态表
 
@@ -44,7 +44,7 @@
 | 1.6.10 | 已发布 | REQUIREMENTS.md | IMPLEMENTATION_TASKS.md | — | REVIEW.md | ACCEPTANCE.md | RELEASE_NOTES.md | evidence/ |
 | 1.6.11 | 随 1.6.12 发布 | REQUIREMENTS.md | IMPLEMENTATION_TASKS.md | IMPLEMENTATION_REPORT.md | REVIEW.md | ACCEPTANCE.md | — | evidence/ |
 | 1.6.12 | 已发布 | REQUIREMENTS.md | IMPLEMENTATION_TASKS.md | — | REVIEW.md | ACCEPTANCE.md | RELEASE_NOTES.md | evidence/ |
-| 1.6.13 | 本机已验收 | REQUIREMENTS.md | IMPLEMENTATION_TASKS.md | — | REVIEW.md | ACCEPTANCE.md | RELEASE_NOTES.md | evidence/ |
+| 1.6.13 | 已发布 Latest | REQUIREMENTS.md | IMPLEMENTATION_TASKS.md | — | REVIEW.md | ACCEPTANCE.md | RELEASE_NOTES.md | evidence/ |
 
 ## 各版本的额外资料
 
