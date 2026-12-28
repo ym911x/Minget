@@ -50,7 +50,7 @@ public final class AntigravityProfileStore: @unchecked Sendable {
         let rows = try JSONDecoder().decode([AntigravityConnection].self, from: Data(contentsOf: metadata))
         guard Set(rows.map(\.slot)).count == rows.count,
               Set(rows.map(\.uuid)).count == rows.count, Set(rows.map(\.email)).count == rows.count,
-              rows.allSatisfy({ AntigravityTerminal.normalizedEmail($0.email) == $0.email && $0.sourceVersion == AntigravityCLILocator.version && home($0.uuid).resolvingSymlinksInPath().path == home($0.uuid).path }) else {
+              rows.allSatisfy({ AntigravityTerminal.normalizedEmail($0.email) == $0.email && AntigravityCLILocator.supportedVersions.contains($0.sourceVersion) && home($0.uuid).resolvingSymlinksInPath().path == home($0.uuid).path }) else {
             throw Failure.invalidIdentity
         }
         return rows

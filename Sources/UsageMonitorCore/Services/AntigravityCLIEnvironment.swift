@@ -72,24 +72,31 @@ public struct AntigravityCLIEnvironment: Sendable {
 }
 
 public enum AntigravityCLILocator {
-    public static let version = "1.2.13"
+    public static let version = "1.6.4"
+    static let legacyVersion = "1.2.13"
+    static let supportedVersions = [version, legacyVersion]
+    public static let executableSHA512 = "f86fdb008b604bbf04696cdc5b78074165425ec6db4977ca3aa1ae741db6a5c8e5959b1f727fc27fe5b409d9bb2d2ce868e18bb762f51f59b88f01bbc2bc9bac"
     // SHA-512 of the executable extracted from the previously verified official archive.
-    public static let executableSHA512 = "461ec5dcced70332d6a2a9973028e8b22c2fd164c51ddb389a2e0728ac8bc06c8e63390b38ff3275ac828bb8dfb803d21f32cc3e332aad065ce6d985b258b207"
+    private static let legacySHA512 = "461ec5dcced70332d6a2a9973028e8b22c2fd164c51ddb389a2e0728ac8bc06c8e63390b38ff3275ac828bb8dfb803d21f32cc3e332aad065ce6d985b258b207"
     public static var base: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Minget/AntigravityCLI", isDirectory: true)
     }
-    public static var executable: URL { base.appendingPathComponent("bin/antigravity-\(version)") }
+    // Existing installations can have a newer signed binary in the original slot.
+    public static var executable: URL { base.appendingPathComponent("bin/antigravity-\(legacyVersion)") }
 
-    public static func validate(_ url: URL = executable) throws {
+    @discardableResult
+    public static func validate(_ url: URL = executable) throws -> String {
         #if !arch(arm64)
         throw Failure.unsupportedArchitecture
         #else
         guard FileManager.default.isExecutableFile(atPath: url.path),
-              let data = try? Data(contentsOf: url, options: .mappedIfSafe),
-              SHA512.hash(data: data).map({ String(format: "%02x", $0) }).joined() == executableSHA512 else {
+              url.resolvingSymlinksInPath().path == url.path,
+              let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
             throw Failure.missingOrIncompatible
         }
+        let digest = SHA512.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        guard digest == executableSHA512 || digest == legacySHA512 else { throw Failure.missingOrIncompatible }
         var code: SecStaticCode?
         var requirement: SecRequirement?
         guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess,
@@ -99,6 +106,7 @@ public enum AntigravityCLILocator {
               SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSStrictValidate), requirement) == errSecSuccess else {
             throw Failure.signatureInvalid
         }
+        return digest == executableSHA512 ? version : legacyVersion
         #endif
     }
     public enum Failure: Error { case unsupportedArchitecture, missingOrIncompatible, signatureInvalid }

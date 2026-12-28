@@ -14,7 +14,7 @@ public enum AntigravityTerminal {
 
     static func accountHeader(in screen: String) -> (email: String, plan: String?)? {
         let lines = screen.components(separatedBy: "\n")
-        for index in lines.indices where lines[index].contains("Antigravity CLI " + AntigravityCLILocator.version) {
+        for index in lines.indices where AntigravityCLILocator.supportedVersions.contains(where: { lines[index].contains("Antigravity CLI " + $0) }) {
             guard index + 1 < lines.count else { continue }
             // Only the next header row is an identity; arbitrary emails in prompts are ignored.
             let parts = lines[index + 1].split(whereSeparator: { $0.isWhitespace })

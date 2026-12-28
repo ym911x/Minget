@@ -16,7 +16,7 @@ import UsageMonitorCore
 final class StartupWindowTests: XCTestCase {
 
     private static let appURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MINGET_TEST_APP_PATH"]
-        ?? NSHomeDirectory() + "/Applications/Minget.app")
+        ?? "/Applications/Minget.app")
     private static let executableURL = appURL.appendingPathComponent("Contents/MacOS/UsageMonitor")
 
     override func setUpWithError() throws {

@@ -1,3 +1,3 @@
-# 1.6.12 审核
+# 1.6.13 审核
 
-本版 Google Argon 的数据依据与开关审核见[审核记录](docs/versions/1.6.12/REVIEW.md)，本机验证结果见[验收记录](docs/versions/1.6.12/ACCEPTANCE.md)。
+[Gemini 额度、点火和图标审核](docs/versions/1.6.13/REVIEW.md) · [本机验收](docs/versions/1.6.13/ACCEPTANCE.md)

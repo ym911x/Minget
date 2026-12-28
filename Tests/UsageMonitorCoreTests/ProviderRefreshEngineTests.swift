@@ -321,6 +321,38 @@ final class ProviderRefreshEngineTests: XCTestCase {
                                                     consoleURL: nil))
         let forced = await engine.refresh(platform: .deepseek, force: true)
         XCTAssertEqual(forced.connection, .connected)
+        XCTAssertFalse(engine.isAuthSuspended(.deepseek),
+                       "the user's explicit retry must clear the suspension, otherwise a key "
+                       + "the service later accepts could never be noticed")
+    }
+
+    /// The suspension exists to stop automatic retries, not to refuse the user's press. A
+    /// suspended platform that is force-refreshed must issue a real read even while the
+    /// credential keeps failing, so the panel can report the current verdict.
+    func testAForcedRefreshLiftsTheSuspensionAndReadsAgain() async {
+        let reader = FakeReader(platform: .deepseek)
+        reader.result = .failure(.invalidCredential)
+        let engine = ProviderRefreshEngine(readers: [reader], cache: ProviderCache(userDefaults: makeDefaults()))
+        _ = await engine.refresh(platform: .deepseek, force: false)
+        XCTAssertTrue(engine.isAuthSuspended(.deepseek))
+        XCTAssertEqual(reader.readCount, 1)
+
+        _ = await engine.refresh(platform: .deepseek, force: true)
+        XCTAssertEqual(reader.readCount, 2, "a manual press must actually ask the service")
+        XCTAssertTrue(engine.isAuthSuspended(.deepseek),
+                      "a credential that is still rejected suspends again immediately")
+    }
+
+    func testAutomaticRefreshStaysPausedWhileSuspended() async {
+        let reader = FakeReader(platform: .deepseek)
+        reader.result = .failure(.invalidCredential)
+        let engine = ProviderRefreshEngine(readers: [reader], cache: ProviderCache(userDefaults: makeDefaults()))
+        _ = await engine.refresh(platform: .deepseek, force: true)
+        XCTAssertEqual(reader.readCount, 1)
+
+        _ = await engine.refresh(platform: .deepseek, force: false)
+        _ = await engine.refresh(platform: .deepseek, force: false)
+        XCTAssertEqual(reader.readCount, 1, "timers must not keep retrying a revoked key")
     }
 
     // MARK: Account isolation

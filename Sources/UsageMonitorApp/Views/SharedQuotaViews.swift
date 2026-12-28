@@ -134,7 +134,11 @@ struct ServiceMark: View {
             switch service {
             case .chatGPT: BrandMark()
             case .gemini:
-                Image(systemName: "sparkles").resizable().scaledToFit().foregroundStyle(.blue)
+                if let image = NSImage(named: "gemini") {
+                    Image(nsImage: image).resizable().renderingMode(.original).scaledToFit()
+                } else {
+                    Text("G").font(.headline)
+                }
             case .deepSeek:
                 if let path = Bundle.main.path(forResource: "deepseek-whale-ui", ofType: "png"),
                    let image = NSImage(contentsOfFile: path) {

@@ -4,7 +4,7 @@
 
 `v1.0.0` 的基线已冻结在 [../archive/v1.0/](../archive/v1.0/README.md)，不在本目录。
 
-最新正式版 [1.6.12](1.6.12/PUBLICATION.md) 优化 Gemini 4 Argon 额度显示并加入独立开关，包含 1.6.11 的 Google 套餐显示和详情拖动排序。
+当前版本 [1.6.13](1.6.13/RELEASE_NOTES.md) 修复 Gemini 刷新，新增手动点火和官方图标。
 
 ## 状态表
 
@@ -40,7 +40,11 @@
 
 | 1.6.8 | 已发布 Latest，用户复验及 CI 通过 | REQUIREMENTS.md | IMPLEMENTATION_TASKS.md | IMPLEMENTATION_REPORT.md | REVIEW.md | ACCEPTANCE.md | RELEASE_NOTES.md | 本目录 evidence/ 示例渲染 |
 
-| 1.6.9 | 已发布 Latest，用户复验、CI 与 Release 核验通过 | REQUIREMENTS.md | IMPLEMENTATION_TASKS.md | IMPLEMENTATION_REPORT.md | REVIEW.md | ACCEPTANCE.md | RELEASE_NOTES.md | 本目录 evidence/ |
+| 1.6.9 | 已发布，用户复验、CI 与 Release 核验通过 | REQUIREMENTS.md | IMPLEMENTATION_TASKS.md | IMPLEMENTATION_REPORT.md | REVIEW.md | ACCEPTANCE.md | RELEASE_NOTES.md | 本目录 evidence/ |
+| 1.6.10 | 已发布 | REQUIREMENTS.md | IMPLEMENTATION_TASKS.md | — | REVIEW.md | ACCEPTANCE.md | RELEASE_NOTES.md | evidence/ |
+| 1.6.11 | 随 1.6.12 发布 | REQUIREMENTS.md | IMPLEMENTATION_TASKS.md | IMPLEMENTATION_REPORT.md | REVIEW.md | ACCEPTANCE.md | — | evidence/ |
+| 1.6.12 | 已发布 | REQUIREMENTS.md | IMPLEMENTATION_TASKS.md | — | REVIEW.md | ACCEPTANCE.md | RELEASE_NOTES.md | evidence/ |
+| 1.6.13 | 本机已验收 | REQUIREMENTS.md | IMPLEMENTATION_TASKS.md | — | REVIEW.md | ACCEPTANCE.md | RELEASE_NOTES.md | evidence/ |
 
 ## 各版本的额外资料
 

@@ -1,6 +1,8 @@
 # 后续版本路线图
 
-**1.6.12** 支持单独开关 Gemini 4 Argon 额度，并按 Google 实际返回的周期显示。此版本同时包含 1.6.11 的 Google 套餐显示和多账号详情拖动排序。见 [更新说明](docs/versions/1.6.12/RELEASE_NOTES.md)和[验收记录](docs/versions/1.6.12/ACCEPTANCE.md)。
+**1.6.13** 修复 Gemini 额度刷新，新增二次确认的「5 小时点火」并换用官方图标。见[更新说明](docs/versions/1.6.13/RELEASE_NOTES.md)和[验收记录](docs/versions/1.6.13/ACCEPTANCE.md)。
+
+历史版本 **1.6.12** 支持单独开关 Gemini 4 Argon 额度，并按 Google 实际返回的周期显示。此版本同时包含 1.6.11 的 Google 套餐显示和多账号详情拖动排序。见 [更新说明](docs/versions/1.6.12/RELEASE_NOTES.md)和[验收记录](docs/versions/1.6.12/ACCEPTANCE.md)。
 
 历史版本 **1.6.9 刷新范围与频率优化**：默认只刷菜单栏显示的来源（ChatGPT 30/60/120 秒自适应，DeepSeek、Command Code、Google 约 5 分钟），其余账号仅在打开概览或品牌页时按 5 分钟整批门槛补刷一次；启动与唤醒同样只作用于菜单栏来源，设置里的低额度加速规则与手动刷新路径不变。独立完整回归 706 项，701 通过、5 项既有跳过、0 失败；Release 严格签名并装入正式路径，用户已复验，见 [验收](docs/versions/1.6.9/ACCEPTANCE.md)。已公开发布为 Latest，GitHub CI 测试与打包通过，标签 v1.6.9 指向 `04c3ffa`，核验见 [发布记录](docs/versions/1.6.9/PUBLICATION.md)。
 

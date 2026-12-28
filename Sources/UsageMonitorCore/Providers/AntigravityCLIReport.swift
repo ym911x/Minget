@@ -1,7 +1,7 @@
 import Foundation
 import CoreFoundation
 
-/// Parses the built-in `/usage` command from Google-signed Antigravity CLI 1.2.13.
+/// Parses the built-in `/usage` command from Google-signed Antigravity CLI 1.2.13 and 1.6.4.
 /// The report has no account identity. Callers must bind it to the isolated login
 /// generation that launched the process; never infer an account from quota values.
 public enum AntigravityCLIReport {

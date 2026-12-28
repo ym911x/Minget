@@ -595,9 +595,11 @@ final class DetailPanelLayoutTests: XCTestCase {
         XCTAssertEqual(CommandCodeCardPresentation.subtitle(connection: .connecting, planName: "plan"), "正在获取")
         XCTAssertEqual(CommandCodeCardPresentation.subtitle(connection: .notConfigured, planName: nil), "未连接")
         XCTAssertEqual(CommandCodeCardPresentation.subtitle(connection: .authSuspended, planName: "plan"),
-                       "需要重新连接")
+                       CommandCodeCardPresentation.credentialRejectedText)
+        XCTAssertEqual(CommandCodeCardPresentation.subtitle(connection: .authSuspended, planName: "plan"),
+                       "Key 已失效，请重新填写")
         XCTAssertEqual(CommandCodeCardPresentation.subtitle(connection: .needsAuthorization, planName: nil),
-                       "需要重新连接")
+                       "需要钥匙串授权")
         XCTAssertEqual(CommandCodeCardPresentation.subtitle(connection: .unavailable, planName: "plan"), "暂不可用")
         XCTAssertEqual(CommandCodeCardPresentation.subtitle(connection: .unverified, planName: nil), "暂不可用")
         XCTAssertEqual(CommandCodeCardPresentation.subtitle(connection: .connected, planName: ""), "已连接",
@@ -616,6 +618,42 @@ final class DetailPanelLayoutTests: XCTestCase {
                                                                  connection: .connected,
                                                                  planName: "individual-go"),
                        "Command Code · individual-go")
+    }
+
+    func testARejectedKeyIsNamedInsteadOfBeingReportedAsAnOrdinaryCache() {
+        let lastSuccess = Date(timeIntervalSince1970: 1_800_000_000)
+
+        // Stale numbers caused by a 401 must not read as "缓存数据": nothing about waiting
+        // will restore them, so the card has to name the rejected key.
+        XCTAssertEqual(CommandCodeCardPresentation.subtitle(connection: .stale,
+                                                            planName: "individual-go-v1",
+                                                            failure: .invalidCredential),
+                       CommandCodeCardPresentation.credentialRejectedText)
+        XCTAssertEqual(CommandCodeCardPresentation.subtitle(connection: .stale,
+                                                            planName: nil,
+                                                            failure: .invalidCredential),
+                       "Key 已失效，请重新填写")
+        XCTAssertTrue(CommandCodeCardPresentation.helpText(connection: .stale,
+                                                           lastSuccessAt: lastSuccess,
+                                                           failure: .invalidCredential)
+            .hasPrefix(CommandCodeCardPresentation.credentialRejectedHelpText),
+            "the tooltip explains that refreshing cannot restore the data")
+        XCTAssertTrue(CommandCodeCardPresentation.helpText(connection: .stale,
+                                                           lastSuccessAt: lastSuccess,
+                                                           failure: .invalidCredential)
+            .contains(UsageFormatting.shortDateTime(lastSuccess)),
+            "the last success time is still reported")
+
+        // Any other failure keeps the ordinary cache wording, and a connected card is
+        // untouched by a stale failure argument.
+        XCTAssertEqual(CommandCodeCardPresentation.subtitle(connection: .stale,
+                                                            planName: "individual-go-v1",
+                                                            failure: .timedOut),
+                       "individual-go-v1 · 缓存")
+        XCTAssertEqual(CommandCodeCardPresentation.subtitle(connection: .connected,
+                                                            planName: "individual-go-v1",
+                                                            failure: .invalidCredential),
+                       "individual-go-v1")
     }
 
     func testComponentCacheWordingCarriesItsOwnSuccessTime() {

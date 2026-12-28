@@ -216,6 +216,17 @@ public final class ProviderRefreshEngine: @unchecked Sendable {
         return locked { states[platform]?.authSuspended ?? false }
     }
 
+    /// Lifts an auth suspension without touching the credential or the cached numbers.
+    /// The last error stays on the report until the next attempt overwrites it, so the panel
+    /// keeps explaining why the data is old while the retry is in flight.
+    private func clearAuthSuspension(platform: ProviderPlatform) {
+        locked {
+            guard var state = states[platform], state.authSuspended else { return }
+            state.authSuspended = false
+            states[platform] = state
+        }
+    }
+
     public func isFetching(_ platform: ProviderPlatform) -> Bool {
         return locked { inFlight[platform] != nil }
     }
@@ -248,11 +259,17 @@ public final class ProviderRefreshEngine: @unchecked Sendable {
 
     /// Refreshes one platform. Concurrent calls coalesce: a second caller awaiting the same
     /// platform receives the first caller's result rather than issuing a second request.
+    ///
+    /// A forced read is the user explicitly asking again, so it also clears an auth
+    /// suspension. Without that, a key the service later re-accepts could never be noticed:
+    /// the suspension would answer every press with the last cached report, which is exactly
+    /// the "refreshing does nothing" experience this path must not create.
     @discardableResult
     public func refresh(platform: ProviderPlatform, force: Bool = false) async -> ProviderReport {
-        // An open auth suspension stops automatic work. Only an explicit user action
-        // (reconnect) clears it, so a revoked key is not retried forever.
+        // Automatic work stays paused after an auth failure, so a revoked key is not retried
+        // forever; only an explicit user action may lift it.
         if !force && isAuthSuspended(platform) { return report(for: platform) }
+        if force { clearAuthSuspension(platform: platform) }
         if let reader = readers[platform], !reader.credentialState.isConfigured { return report(for: platform) }
         var requireForcedFollowUp = force
         while true {

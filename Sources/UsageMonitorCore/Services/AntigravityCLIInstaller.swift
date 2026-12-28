@@ -3,8 +3,8 @@ import CryptoKit
 
 /// User-initiated download of the pinned Google archive. No shell installer or global configuration.
 public enum AntigravityCLIInstaller {
-    private static let archiveURL = URL(string: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.2.13-6662628811079680/darwin-arm/cli_mac_arm64.tar.gz")!
-    private static let archiveSHA512 = "b36641b6d6e734da0907bc02a8d35c4a093a46bdec60b6f39ebccc6976fc3f80ae357211c1cf0373f9cae722f1a64aac77ff19f5fb485c9c97a7f2afcfcb7131"
+    private static let archiveURL = URL(string: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-4620199824064512/darwin-arm/cli_mac_arm64.tar.gz")!
+    private static let archiveSHA512 = "e250fdfbb7203499e66f1516668378a42695ce4500808cfc2bed571579c0f567d66fd7918c60782021685642cf4ac1ccb371f8785e5b3c69b6ea97b6b43c31e9"
     public enum Failure: Error { case response, checksum, extraction, cancelled }
     private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -14,7 +14,7 @@ public enum AntigravityCLIInstaller {
         #if !arch(arm64)
         throw AntigravityCLILocator.Failure.unsupportedArchitecture
         #else
-        if (try? AntigravityCLILocator.validate()) != nil { return }
+        if (try? AntigravityCLILocator.validate()) == AntigravityCLILocator.version { return }
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil; config.urlCache = nil; config.timeoutIntervalForResource = 180
         let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)

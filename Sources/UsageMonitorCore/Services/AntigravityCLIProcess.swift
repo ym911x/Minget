@@ -1,12 +1,13 @@
 import Foundation
 import Darwin
 
-/// A bounded, OS-restricted, read-only `/usage` invocation.
+/// Bounded, isolated CLI runner. Only the explicit manual action can submit a prompt.
 public struct AntigravityCLIProcess: Sendable {
     public enum Failure: Error, Equatable, Sendable {
         case invalidEnvironment
         case launchFailed
         case nonZeroExit
+        case transientNetwork
         case timedOut
         case cancelled
         case outputTooLarge
@@ -21,9 +22,15 @@ public struct AntigravityCLIProcess: Sendable {
         public let stderrWasPresent: Bool
     }
 
-    public static let arguments = [
+    public static let arguments = ["--log-file", "/dev/null", "usage", "--json"]
+    static let legacyArguments = [
         "--log-file", "/dev/null", "--print", "/usage",
         "--output-format", "json", "--print-timeout", "20s"
+    ]
+    static let fireArguments = [
+        "--log-file", "/dev/null", "--no-server", "--disable-slash-commands",
+        "--model", "gemini-4-neon-low", "--print", "Reply only OK.",
+        "--output-format", "json", "--print-timeout", "30s"
     ]
     public static let maximumBytes = 1_048_576
 
@@ -45,6 +52,27 @@ public struct AntigravityCLIProcess: Sendable {
     }
 
     public func run(isCancelled: () -> Bool = { false }) throws -> Output {
+        let (stdout, hasDiagnostics) = try execute(.usage, isCancelled: isCancelled)
+        guard let groups = try? AntigravityCLIReport.parse(stdout) else { throw Failure.invalidReport }
+        return Output(groups: groups, stderrWasPresent: hasDiagnostics)
+    }
+
+    func fireOnce(isCancelled: () -> Bool) throws {
+        let (stdout, _) = try execute(.fire, isCancelled: isCancelled)
+        struct Report: Decodable {
+            let status: String
+            let num_turns: Int
+            let error: String?
+            let usage: Usage
+            struct Usage: Decodable { let total_tokens: Int }
+        }
+        guard let report = try? JSONDecoder().decode(Report.self, from: stdout),
+              report.status == "SUCCESS", report.error == nil, report.num_turns == 1,
+              report.usage.total_tokens > 0 else { throw Failure.invalidReport }
+    }
+
+    private enum Operation { case usage, fire }
+    private func execute(_ operation: Operation, isCancelled: () -> Bool) throws -> (Data, Bool) {
         guard !isCancelled() else { throw Failure.cancelled }
         guard executable.isFileURL, home.isFileURL, appData.isFileURL,
               workingDirectory.isFileURL,
@@ -52,13 +80,17 @@ public struct AntigravityCLIProcess: Sendable {
                   var isDirectory: ObjCBool = false
                   return FileManager.default.fileExists(atPath: $0.path, isDirectory: &isDirectory) && isDirectory.boolValue
               }) else { throw Failure.invalidEnvironment }
+        var command = operation == .fire ? Self.fireArguments : Self.arguments
         if sandboxed {
             guard home.resolvingSymlinksInPath().path == home.path,
                   appData.resolvingSymlinksInPath().path == appData.path,
                   workingDirectory.resolvingSymlinksInPath().path == workingDirectory.path,
                   appData.path == home.appendingPathComponent("appdata").path,
                   workingDirectory.path == home.appendingPathComponent("workspace").path else { throw Failure.invalidEnvironment }
-            try AntigravityCLILocator.validate(executable)
+            if try AntigravityCLILocator.validate(executable) == AntigravityCLILocator.legacyVersion {
+                guard operation == .usage else { throw AntigravityCLILocator.Failure.missingOrIncompatible }
+                command = Self.legacyArguments
+            }
         }
 
         var outFD: [Int32] = [0, 0]
@@ -75,7 +107,7 @@ public struct AntigravityCLIProcess: Sendable {
         defer { posix_spawn_file_actions_destroy(&actions) }
         guard posix_spawnattr_init(&attributes) == 0 else { throw Failure.launchFailed }
         defer { posix_spawnattr_destroy(&attributes) }
-        guard posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP)) == 0,
+        guard posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0,
               posix_spawnattr_setpgroup(&attributes, 0) == 0,
               posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0) == 0,
               posix_spawn_file_actions_adddup2(&actions, outFD[1], STDOUT_FILENO) == 0,
@@ -89,7 +121,7 @@ public struct AntigravityCLIProcess: Sendable {
         let restricted = AntigravityCLIEnvironment(executable: executable, home: home)
         // Login prepares the profile. Reads never recreate a disconnected directory.
         let launchPath = sandboxed ? "/usr/bin/sandbox-exec" : executable.path
-        let args = (sandboxed ? restricted.arguments(Self.arguments) : [executable.path] + Self.arguments).map { strdup($0) }
+        let args = (sandboxed ? restricted.arguments(command) : [executable.path] + command).map { strdup($0) }
         let environmentStrings = restricted.environment(interactive: false).filter { !$0.hasPrefix("ANTIGRAVITY_APP_DATA_DIR=") } + ["ANTIGRAVITY_APP_DATA_DIR=\(appData.path)"]
         let env = environmentStrings.map { strdup($0) }
         defer { (args + env).forEach { free($0) } }
@@ -105,8 +137,12 @@ public struct AntigravityCLIProcess: Sendable {
         guard launched == 0 else { throw Failure.launchFailed }
         close(outFD[1]); outFD[1] = -1
         close(errFD[1]); errFD[1] = -1
-        _ = fcntl(outFD[0], F_SETFL, O_NONBLOCK)
-        _ = fcntl(errFD[0], F_SETFL, O_NONBLOCK)
+        guard fcntl(outFD[0], F_SETFL, O_NONBLOCK) != -1,
+              fcntl(errFD[0], F_SETFL, O_NONBLOCK) != -1 else {
+            _ = kill(-pid, SIGKILL)
+            while waitpid(pid, nil, 0) == -1 && errno == EINTR {}
+            throw Failure.launchFailed
+        }
 
         var stdout = Data()
         var stderr = Data()
@@ -121,9 +157,10 @@ public struct AntigravityCLIProcess: Sendable {
         while true {
             if isCancelled() { throw Failure.cancelled }
             if ProcessInfo.processInfo.systemUptime >= deadline { throw Failure.timedOut }
+            let previousErrorBytes = stderr.count
             Self.drain(outFD[0], into: &stdout)
             Self.drain(errFD[0], into: &stderr)
-            if String(decoding: stderr, as: UTF8.self).contains("Authentication required.") {
+            if stderr.count > previousErrorBytes && Self.requiresLogin(stderr.dropFirst(max(0, previousErrorBytes - 64))) {
                 throw Failure.authenticationRequired
             }
             if stdout.count > Self.maximumBytes || stderr.count > Self.maximumBytes {
@@ -137,16 +174,24 @@ public struct AntigravityCLIProcess: Sendable {
                 break
             }
             if waited == -1 && errno != EINTR { throw Failure.launchFailed }
-            Thread.sleep(forTimeInterval: 0.01)
+            // Wake on either stream. Sleeping between full pipe buffers can stall a busy writer.
+            var descriptors = [outFD[0], errFD[0]].map { pollfd(fd: $0, events: Int16(POLLIN), revents: 0) }
+            if poll(&descriptors, 2, 25) > 0 && descriptors.allSatisfy({ $0.revents & Int16(POLLIN) == 0 }) {
+                Thread.sleep(forTimeInterval: 0.005)
+            }
         }
         guard stdout.count <= Self.maximumBytes, stderr.count <= Self.maximumBytes else {
             throw Failure.outputTooLarge
         }
-        if String(decoding: stderr, as: UTF8.self).contains("Authentication required.") { throw Failure.authenticationRequired }
+        if Self.requiresLogin(stderr) { throw Failure.authenticationRequired }
         if let failure = Self.reportFailure(stdout) { throw failure }
         guard status == 0 else { throw Failure.nonZeroExit }
-        guard let groups = try? AntigravityCLIReport.parse(stdout) else { throw Failure.invalidReport }
-        return Output(groups: groups, stderrWasPresent: !stderr.isEmpty)
+        return (stdout, !stderr.isEmpty)
+    }
+
+    private static func requiresLogin(_ stderr: Data) -> Bool {
+        let message = String(decoding: stderr, as: UTF8.self)
+        return message.contains("Authentication required.") || message.contains("Please sign in to view account usage.")
     }
 
     /// CLI 1.2.13 documents a string error, not an HTTP header or retry duration.
@@ -161,6 +206,8 @@ public struct AntigravityCLIProcess: Sendable {
         if error.range(of: "(?i)(?:http|status(?: code)?)[ :=]+429\\b", options: .regularExpression) != nil {
             return .rateLimited(retryAfter: nil)
         }
+        if ["deadline exceeded", "i/o timeout", "connection reset by peer", "temporary failure in name resolution",
+            "network is unreachable", "unexpected eof"].contains(where: message.contains) { return .transientNetwork }
         return nil
     }
 

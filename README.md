@@ -1,6 +1,8 @@
 # 明明有数 · Minget
 
-**1.6.12** 支持单独开关 Gemini 4 Argon 额度，并按 Google 实际返回的周期显示。此版本同时包含 1.6.11 的 Google 套餐显示和多账号详情拖动排序。见 [更新说明](docs/versions/1.6.12/RELEASE_NOTES.md)和[验收记录](docs/versions/1.6.12/ACCEPTANCE.md)。
+**1.6.13** 修复 Gemini 额度刷新，新增二次确认的「5 小时点火」并换用官方图标。见[更新说明](docs/versions/1.6.13/RELEASE_NOTES.md)和[验收记录](docs/versions/1.6.13/ACCEPTANCE.md)。
+
+历史版本 **1.6.12** 支持单独开关 Gemini 4 Argon 额度，并按 Google 实际返回的周期显示。此版本同时包含 1.6.11 的 Google 套餐显示和多账号详情拖动排序。见 [更新说明](docs/versions/1.6.12/RELEASE_NOTES.md)和[验收记录](docs/versions/1.6.12/ACCEPTANCE.md)。
 
 [![CI](https://github.com/ym911x/Minget/actions/workflows/ci.yml/badge.svg)](https://github.com/ym911x/Minget/actions/workflows/ci.yml)
 
@@ -63,7 +65,7 @@ Gemini 详情卡不再折叠「其他额度组」：官方返回的另一组（`
 
 概览将状态放到名称下面，右侧使用简短数字与额度/重置时间图示。GPT/Gemini 并排展示 5H、周四条轨道；DeepSeek 显示实际余额，Command Code 保留 5H 金额及双轨。完整状态及重置日期可悬停查看，详情页继续提供完整信息。当前实施、检查与安装状态以 [PROJECT_STATUS.md](PROJECT_STATUS.md) 和 [1.6.2 验收](docs/versions/1.6.2/ACCEPTANCE.md) 为准；已公开发布 [v1.6.2](https://github.com/ym911x/Minget/releases/tag/v1.6.2)，见 [1.6.2 发布记录](docs/versions/1.6.2/PUBLICATION.md)。
 
-日常启动使用系统“应用程序”中的 **Minget**（`/Applications/Minget.app`）。本机原 `~/Applications/Minget.app` 已改为指向正式应用的兼容链接；旧备份保留，但已取消启动注册。
+日常启动使用系统“应用程序”中的 **Minget**（`/Applications/Minget.app`）。构建脚本默认安装到此路径，无需个人应用程序目录的兼容链接。
 
 ## v1.6.1：界面统一与稳定性
 
@@ -81,10 +83,11 @@ Google 官方 Antigravity CLI 1.2.13 双账号登录、独立目录、只读 `/u
 
 ### 登录与使用
 
-1. 从“管理账号”进入 Google / Antigravity，点击“准备官方 CLI”。Minget 从 Google 官方下载固定的 1.2.13 Apple Silicon 版本，并校验哈希与签名。
+1. 从“管理账号”进入 Google / Antigravity，点击“准备官方 CLI”。Minget 从 Google 官方下载固定的 1.6.4 Apple Silicon 版本，并校验哈希与签名。
 2. 分别点击账号 A/B 的“登录 Google 账号”，在 Google 官方页面授权，再将一次性授权码粘贴到应用的登录窗口。
 3. 按实时提示完成官方引导，确认条款和目录信任；可选交互数据收集建议关闭。成功后窗口明确显示“已登录”，额度读取状态另行显示。
 4. 日常可查看 Google 卡片，或在设置中选择菜单栏的账号与额度组。默认五分钟刷新，支持手动刷新和唤醒补刷。
+5. 在 Gemini 账号卡点击「5 小时点火」并确认后，官方 CLI 会发送一次最小请求，消耗少量额度。窗口以随后查询的官方结果为准。
 
 授权数据由官方 CLI 保存在 Minget 本机独立账号目录；Minget 不读取或复制认证文件。Google 功能无需 CPA、Google 桌面应用或其他插件。换电脑应重新登录每个账号；第二台 Mac 的完整流程尚未实测。
 
@@ -230,7 +233,7 @@ Google 官方 Antigravity CLI 1.2.13 双账号登录、独立目录、只读 `/u
 
 - 当前版本：`1.6.9`，发布状态见 [发布记录](docs/versions/1.6.9/PUBLICATION.md)；安装和验收见 [当前状态](PROJECT_STATUS.md)。
 - 公开发布核验以 [当前发布记录](docs/versions/1.6.9/PUBLICATION.md) 为准。
-- 平台：macOS 13 及以上，Apple Silicon；Google 接入固定官方 CLI 1.2.13。
+- 平台：macOS 13 及以上，Apple Silicon；Google 接入官方 CLI 1.6.4，兼容 1.2.13 只读查询。
 - 分发：源码；本机签名包仅用于本地验收，不作为公开 Release 附件。
 - [发布说明](docs/versions/1.6.9/RELEASE_NOTES.md) · [验收台账](docs/versions/1.6.9/ACCEPTANCE.md) · [变更记录](CHANGELOG.md) · [后续规划](ROADMAP.md)
 
@@ -265,7 +268,7 @@ Google 官方 Antigravity CLI 1.2.13 双账号登录、独立目录、只读 `/u
 
 ```bash
 ./scripts/build.sh
-open "$HOME/Applications/Minget.app"
+open "/Applications/Minget.app"
 ```
 
 开发调试：
@@ -389,7 +392,7 @@ Requirements: macOS 13 or later, Apple Silicon, and Swift 5.9 or later.
 
 ```bash
 ./scripts/build.sh
-open "$HOME/Applications/Minget.app"
+open "/Applications/Minget.app"
 ```
 
 Run the test suite with `swift test --scratch-path "${TMPDIR:-/tmp}/minget-tests"`. Build and test caches stay outside the iCloud-hosted repository. Real-interface and live-service evidence is recorded separately in the current acceptance ledger; a missing or unconfirmed provider field remains unavailable rather than replaced by a fixture.

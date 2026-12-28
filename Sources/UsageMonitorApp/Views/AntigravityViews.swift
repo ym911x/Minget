@@ -64,15 +64,19 @@ struct AntigravityConnectionView: View {
 
 struct AntigravityOverviewCard: View {
     /// The card with both reported pools on screen: 16 pt padding twice, the 50 pt header,
-    /// the primary pool's two 40 pt rows, the second pool's label and its two rows, and one
+    /// the primary pool's two 40 pt rows, the second pool's label and its two rows, the 28 pt footer and one
     /// 12 pt gap between each of those blocks.
-    static let height: CGFloat = 318
+    static let height: CGFloat = 358
     let state: AntigravityAccountState
     let displayName: String
     var showClaudeGPTQuota = true
     var showArgonQuota = true
+    var repairCLI: (() -> Void)?
+    var repairStatus: String?
+    var onFire: ((AntigravityAccount) -> Void)?
+    @State private var confirmationAccount: AntigravityAccount?
     static func height(showClaudeGPTQuota: Bool) -> CGFloat {
-        showClaudeGPTQuota ? height : 186
+        showClaudeGPTQuota ? height : 226
     }
     private var groups: [AntigravityQuotaGroup] { state.snapshot?.groups ?? [] }
     private var primary: AntigravityQuotaGroup? { QuotaPresentation.primaryGroup(groups) }
@@ -91,7 +95,13 @@ struct AntigravityOverviewCard: View {
                 .frame(height: 50)
                 .help(planHelp)
             quotaRows(primary, tint: .levels)
-            if let failure = state.failure {
+            if state.needsCLIRepair {
+                HStack {
+                    Text(repairStatus ?? "官方 CLI 缺失或版本校验失败").foregroundStyle(.orange)
+                    Spacer()
+                    Button("修复组件") { repairCLI?() }.disabled(repairCLI == nil)
+                }.font(.system(size: 11))
+            } else if let failure = state.failure {
                 HStack {
                     Text(failure.displayText).foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
@@ -112,8 +122,25 @@ struct AntigravityOverviewCard: View {
                     }
                 }
             }
+            HStack(spacing: 8) {
+                Text(state.fireStatus ?? (state.snapshot.map { "最近成功 " + UsageFormatting.shortDateTime($0.fetchedAt) } ?? "等待额度更新"))
+                    .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 4)
+                Button(state.isFiring ? "点火中…" : "5 小时点火") { confirmationAccount = state.account }
+                    .disabled(onFire == nil || !state.canFire)
+                    .accessibilityLabel("\(displayName) 5 小时点火")
+                    .help("使用此账号发送一次最小请求，需要可用的 Gemini 5 小时和周额度。")
+            }.controlSize(.small).buttonStyle(.bordered).frame(height: 28)
         }.quotaCardSurface()
             .accessibilityElement(children: .contain)
+            .confirmationDialog("启动 Gemini 5 小时额度窗口？", isPresented: Binding(
+                get: { confirmationAccount != nil }, set: { if !$0 { confirmationAccount = nil } }),
+                titleVisibility: .visible, presenting: confirmationAccount) { account in
+                Button("确认点火") { onFire?(account) }.disabled(account != state.account || !state.canFire)
+                Button("取消", role: .cancel) {}
+            } message: { account in
+                Text("将通过 \(account.email ?? displayName) 的官方 CLI 向 Gemini Neon 发送一次最小请求，会消耗少量额度。随后自动刷新，已有窗口不会被强制重置。")
+            }
     }
 
     @ViewBuilder private func quotaRows(_ group: AntigravityQuotaGroup?, tint: QuotaUsageTint) -> some View {

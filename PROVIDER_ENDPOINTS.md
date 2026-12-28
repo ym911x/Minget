@@ -25,6 +25,10 @@
 
 1.6.3 实测追加：第三个 Google 账号的官方 CLI 返回地区资格检查错误（ERROR，num_turns/total_tokens=0）。新增固定分类 `accountRegionUnavailable`，无额度快照不标记缓存。此证据证明目标身份已连接但额度被资格检查拒绝，不证明该账号真实取数成功。详见 `docs/versions/1.6.3/GOOGLE_ELIGIBILITY_FIX.md`。
 
+## Gemini 1.6.13
+
+本机 A 级只读证据见[核对记录](docs/versions/1.6.13/evidence/usage.md)。Google 签名 CLI 1.6.4 走 usage --json，1.2.13 保留 /usage，均检查零轮、零模型 token。另经授权，用户手动二次确认才使用官方 CLI 1.6.4 的 gemini-4-neon-low 发送固定最小请求。模型枚举和分组有真实证据，扣量结果待验收。
+
 ## Google / Gemini 4 Argon（1.6.12）
 
 官方 CLI 的 `/usage` 在一个本机 Pro 账号返回名为 `Gemini 4 Argon` 的独立组。该次仅含 `weekly` 桶，提供剩余比例和重置时间。此口径按实际账号和本次响应判断。详见[脱敏核对记录](docs/versions/1.6.12/evidence/usage.md)。

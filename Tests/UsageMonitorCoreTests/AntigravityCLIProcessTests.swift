@@ -3,6 +3,62 @@ import Darwin
 @testable import UsageMonitorCore
 
 final class AntigravityCLIProcessTests: XCTestCase {
+    func testTransientRetryIsBoundedAndNeverReplaysDenials() throws {
+        typealias Failure = AntigravityCLIProcess.Failure
+        var count = 0
+        let result: Int = try AntigravityUsageService.readQuota(isCancelled: { false }) {
+            count += 1
+            if count == 1 { throw Failure.timedOut }
+            return 42
+        }
+        XCTAssertEqual(result, 42)
+        XCTAssertEqual(count, 2)
+        for failure in [Failure.authenticationRequired, .rateLimited(retryAfter: nil), .invalidReport,
+                        .accountRegionUnavailable, .cancelled, .transientNetwork] {
+            count = 0
+            XCTAssertThrowsError(try AntigravityUsageService.readQuota(isCancelled: { false }) { () -> Int in
+                count += 1
+                throw failure
+            })
+            XCTAssertEqual(count, failure == .transientNetwork ? 2 : 1)
+        }
+        XCTAssertEqual(AntigravityCLIProcess.reportFailure(Data(#"{"status":"ERROR","error":"context deadline exceeded"}"#.utf8)), .transientNetwork)
+    }
+
+    func testBothVerifiedGenerationsKeepIdentityAndUsageSeparate() {
+        for version in ["1.2.13", "1.6.4"] {
+            XCTAssertEqual(AntigravityTerminal.identity(in: "Antigravity CLI \(version)\nsynthetic@example.com (Google AI Pro)"), "synthetic@example.com")
+        }
+        XCTAssertEqual(AntigravityCLIProcess.arguments, ["--log-file", "/dev/null", "usage", "--json"])
+        XCTAssertEqual(Array(AntigravityCLIProcess.legacyArguments[2...3]), ["--print", "/usage"])
+    }
+
+    func testUsageSubcommandSignInFailure() throws {
+        let fixture = try Fixture("echo 'Error: Please sign in to view account usage.' >&2; exit 1")
+        defer { fixture.remove() }
+        XCTAssertThrowsError(try fixture.runner().run()) {
+            XCTAssertEqual($0 as? AntigravityCLIProcess.Failure, .authenticationRequired)
+        }
+    }
+
+    func testFireUsesSingleFixedTurnAndNeverReplays() throws {
+        let fixture = try Fixture("""
+        test "$AGY_CLI_DISABLE_AUTO_UPDATE" = true || exit 1
+        test "$*" = "--log-file /dev/null --no-server --disable-slash-commands --model gemini-4-neon-low --print Reply only OK. --output-format json --print-timeout 30s" || exit 2
+        test ! -f sent || exit 3
+        touch sent
+        echo '{"status":"SUCCESS","num_turns":1,"usage":{"total_tokens":7}}'
+        """)
+        defer { fixture.remove() }
+        try fixture.runner().fireOnce(isCancelled: { false })
+        let empty = try Fixture("echo '\(validJSON)'")
+        defer { empty.remove() }
+        XCTAssertThrowsError(try empty.runner().fireOnce(isCancelled: { false }))
+        XCTAssertThrowsError(try fixture.runner().fireOnce(isCancelled: { true })) {
+            XCTAssertEqual($0 as? AntigravityCLIProcess.Failure, .cancelled)
+        }
+    }
+
     private struct Fixture {
         let root: URL
         let executable: URL
@@ -39,8 +95,7 @@ final class AntigravityCLIProcessTests: XCTestCase {
         test "$ANTIGRAVITY_APP_DATA_DIR" = "$(dirname "$HOME")/appdata" || exit 8
         test "$(basename "$(pwd)")" = work || exit 9
         test "$1" = "--log-file" && test "$2" = "/dev/null" || exit 10
-        test "$3" = "--print" && test "$4" = "/usage" || exit 11
-        test "$5" = "--output-format" && test "$6" = "json" || exit 12
+        test "$3" = "usage" && test "$4" = "--json" && test "$#" = 4 || exit 11
         echo 'synthetic diagnostic' >&2
         echo '\(validJSON)'
         """)

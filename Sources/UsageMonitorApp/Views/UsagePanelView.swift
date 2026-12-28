@@ -174,7 +174,10 @@ struct UsagePanelView: View {
                 detailCards(model.google.accounts) { state in
                     AntigravityOverviewCard(state: state, displayName: model.google.displayName(state.account),
                                             showClaudeGPTQuota: preferences.showGoogleClaudeGPTQuota,
-                                            showArgonQuota: preferences.showGoogleArgonQuota)
+                                            showArgonQuota: preferences.showGoogleArgonQuota,
+                                            repairCLI: model.google.isPreparingCLI ? nil : { model.google.prepareCLI() },
+                                            repairStatus: model.google.isPreparingCLI || model.google.feedback.contains("准备失败") ? model.google.feedback : nil,
+                                            onFire: { model.google.confirmFire($0) })
                 }
             }
             if preferences.showDeepSeek && preferences.effectiveTab == .deepSeek {
@@ -416,7 +419,7 @@ struct UsagePanelView: View {
                 return .account(id: state.account.id,
                                 service: state.account.platform == .deepseek ? .deepSeek : .commandCode,
                                 name: model.accountName(state.account),
-                                status: state.account.removalPending ? "移除未完成" : providerConnectionText(report.connection),
+                                status: state.account.removalPending ? "移除未完成" : providerConnectionText(report),
                                 summary: state.account.platform == .deepseek
                                     ? .balances(report.connection == .connected || report.connection == .stale ? report.balances : [])
                                     : .commandCode(report.usage),
@@ -429,7 +432,7 @@ struct UsagePanelView: View {
                 let report = report(for: .deepseek)
                 rows.append(.account(id: DisplayNamePreferences.ServiceID.deepSeek, service: .deepSeek,
                                      name: displayNames.displayName(for: DisplayNamePreferences.ServiceID.deepSeek),
-                                     status: providerConnectionText(report.connection),
+                                     status: providerConnectionText(report),
                                      summary: .balances(report.connection == .connected || report.connection == .stale ? report.balances : []),
                                      isCached: report.connection == .stale) { preferences.selectedTab = .deepSeek })
             }
@@ -437,7 +440,7 @@ struct UsagePanelView: View {
                 let report = report(for: .commandcode)
                 rows.append(.account(id: DisplayNamePreferences.ServiceID.commandCode, service: .commandCode,
                                      name: displayNames.displayName(for: DisplayNamePreferences.ServiceID.commandCode),
-                                     status: providerConnectionText(report.connection), summary: .commandCode(report.usage),
+                                     status: providerConnectionText(report), summary: .commandCode(report.usage),
                                      isCached: report.connection == .stale) { preferences.selectedTab = .commandCode })
             }
         }
@@ -558,13 +561,22 @@ struct UsagePanelView: View {
         switch tab { case .chatGPT: return .chatGPT; case .google: return .google; case .deepSeek: return .deepseek; case .commandCode: return .commandcode; case .all: return nil }
     }
 
-    private func providerConnectionText(_ connection: ProviderConnectionState) -> String {
-        switch connection {
+    /// A rejected credential stays a rejected credential even while the last successful
+    /// numbers are still on display. Reporting those as a plain cache would tell the user
+    /// that time is all that is missing, when in fact no refresh can succeed until the key
+    /// is replaced.
+    private func providerConnectionText(_ report: ProviderReport) -> String {
+        if let failure = report.error, failure.isAuthenticationFailure,
+           report.connection == .stale || report.connection == .authSuspended {
+            return "Key 已失效"
+        }
+        switch report.connection {
         case .connected: return "已连接"
         case .stale: return "缓存数据"
         case .connecting: return "正在获取"
         case .notConfigured: return "未连接"
-        case .authSuspended, .needsAuthorization: return "需要重新连接"
+        case .authSuspended: return "Key 已失效"
+        case .needsAuthorization: return "需要钥匙串授权"
         case .unavailable, .unverified: return "暂不可用"
         }
     }
@@ -649,6 +661,14 @@ struct UsagePanelView: View {
     private var updateStatusText: String {
         _ = model.tick
         if model.isAnyRefreshInFlight { return "刷新中…" }
+
+        // A rejected key outranks every other reason a card is not live: no amount of
+        // waiting or refreshing can fix it, and the header is the only place that says so
+        // when the affected card is not on the current tab.
+        if visibleReports.contains(where: { $0.error?.isAuthenticationFailure == true
+            && ($0.connection == .authSuspended || $0.connection == .stale) }) {
+            return "Command Code Key 已失效"
+        }
 
         let hasCodexProblem = model.profileStates.contains { state in
             if state.isRefreshing { return false }
@@ -1039,7 +1059,8 @@ struct DeepSeekOverviewCard: View {
         case .stale: return "缓存数据"
         case .connecting: return "正在获取"
         case .notConfigured: return "未连接"
-        case .authSuspended, .needsAuthorization: return "需要重新连接"
+        case .authSuspended: return "Key 已失效"
+        case .needsAuthorization: return "需要钥匙串授权"
         case .unavailable, .unverified: return "暂不可用"
         }
     }
@@ -1173,14 +1194,16 @@ struct CommandCodeOverviewCard: View {
                                       connection: report.connection,
                                       planName: report.usage?.planName,
                                       lastSuccessAt: report.lastSuccessAt,
-                                      planFreshness: planFreshness)
+                                      planFreshness: planFreshness,
+                                      failure: report.error)
             Spacer(minLength: 8)
 
         }
         // The cached state must be readable, not just implied by the fainter tracks.
         .help(CommandCodeCardPresentation.helpText(connection: report.connection,
                                                    lastSuccessAt: report.lastSuccessAt,
-                                                   planFreshness: planFreshness))
+                                                   planFreshness: planFreshness,
+                                                   failure: report.error))
     }
 
     // MARK: Window rows
@@ -1345,6 +1368,7 @@ struct CommandCodeHeaderIdentity: View {
     let planName: String?
     let lastSuccessAt: Date?
     let planFreshness: ProviderUsageComponentFreshness?
+    var failure: ProviderFailure? = nil
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
@@ -1359,9 +1383,10 @@ struct CommandCodeHeaderIdentity: View {
                     Text(CommandCodeCardPresentation.brandSubtitle(displayName: displayName,
                                                                      connection: connection,
                                                                      planName: planName,
-                                                                     planIsCached: planFreshness?.isCached == true))
+                                                                     planIsCached: planFreshness?.isCached == true,
+                                                                     failure: failure))
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(failure?.isAuthenticationFailure == true ? Color.orange : Color.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -1374,7 +1399,8 @@ struct CommandCodeHeaderIdentity: View {
         .accessibilityValue(CommandCodeCardPresentation.accessibilitySubtitle(connection: connection,
                                                                               planName: planName,
                                                                               lastSuccessAt: lastSuccessAt,
-                                                                              planFreshness: planFreshness))
+                                                                              planFreshness: planFreshness,
+                                                                              failure: failure))
     }
 }
 
@@ -1398,8 +1424,16 @@ enum CommandCodeCardPresentation {
     /// The card's one-line subtitle (REQUIREMENTS.md §5.4). A plan name is only ever appended
     /// to, never replaced: a cached report with a plan says `<套餐> · 缓存`, so the cache state
     /// stays visible instead of being hidden behind the plan name.
+    ///
+    /// A cached report caused by a rejected credential says so explicitly. Without this the
+    /// card shows a plausible-looking old number under "缓存数据" and the user has no way to
+    /// learn that refreshing can never succeed until the key is replaced.
     static func subtitle(connection: ProviderConnectionState, planName: String?,
-                         planIsCached: Bool = false) -> String {
+                         planIsCached: Bool = false,
+                         failure: ProviderFailure? = nil) -> String {
+        if connection == .stale, let failure, failure.isAuthenticationFailure {
+            return credentialRejectedText
+        }
         let plan = planName.flatMap { $0.isEmpty ? nil : $0 }
         switch connection {
         case .connected:
@@ -1408,18 +1442,30 @@ enum CommandCodeCardPresentation {
             return plan.map { "\($0) · 缓存" } ?? "缓存数据"
         case .connecting: return "正在获取"
         case .notConfigured: return "未连接"
-        case .authSuspended, .needsAuthorization: return "需要重新连接"
+        case .authSuspended: return credentialRejectedText
+        case .needsAuthorization: return "需要钥匙串授权"
         case .unavailable, .unverified: return "暂不可用"
         }
     }
+
+    /// Fixed text for a rejected credential. It names the one action that can restore
+    /// freshness, because a bare "needs reconnect" leaves the user pressing a refresh button
+    /// that cannot change the outcome. Kept short so the one-line header does not truncate
+    /// the part that says what to do.
+    static let credentialRejectedText = "Key 已失效，请重新填写"
+
+    /// The full instruction, used where there is room for it (tooltip, accessibility).
+    static let credentialRejectedHelpText = "Command Code 拒绝了当前 API Key，刷新不会恢复数据。请在账号管理中为这个连接重新填写 Key。"
 
     /// A custom card name keeps the fixed brand visible on the second line. When the card uses
     /// the default brand name, the second line shows only the plan or connection state so the
     /// same words are not repeated directly underneath each other.
     static func brandSubtitle(displayName: String,
                               connection: ProviderConnectionState, planName: String?,
-                              planIsCached: Bool = false) -> String {
-        let detail = subtitle(connection: connection, planName: planName, planIsCached: planIsCached)
+                              planIsCached: Bool = false,
+                              failure: ProviderFailure? = nil) -> String {
+        let detail = subtitle(connection: connection, planName: planName,
+                              planIsCached: planIsCached, failure: failure)
         if displayName == "Command Code" { return detail }
         return detail == "已连接" ? "Command Code" : "Command Code · \(detail)"
     }
@@ -1431,14 +1477,21 @@ enum CommandCodeCardPresentation {
         return "缓存数据 · 上次成功 \(UsageFormatting.shortDateTime(lastSuccessAt))"
     }
 
-    /// Tooltip for the header. Only a cached report needs anything beyond its own subtitle.
+    /// Tooltip for the header. Only a cached report needs anything beyond its own subtitle,
+    /// and a cached report caused by a rejected credential says so instead of blaming time.
     static func helpText(connection: ProviderConnectionState, lastSuccessAt: Date?,
-                         planFreshness: ProviderUsageComponentFreshness? = nil) -> String {
+                         planFreshness: ProviderUsageComponentFreshness? = nil,
+                         failure: ProviderFailure? = nil) -> String {
+        if connection == .stale, let failure, failure.isAuthenticationFailure {
+            let last = lastSuccessAt.map { "上次成功 \(UsageFormatting.shortDateTime($0))" } ?? "成功时间未知"
+            return "\(credentialRejectedHelpText) \(last)"
+        }
         if connection == .stale { return cacheHelpText(lastSuccessAt: lastSuccessAt) }
         if planFreshness?.isCached == true {
             return componentCacheHelpText(name: "套餐", freshness: planFreshness, fallback: lastSuccessAt)
         }
-        return subtitle(connection: connection, planName: nil)
+        if connection == .authSuspended { return credentialRejectedHelpText }
+        return subtitle(connection: connection, planName: nil, failure: failure)
     }
 
     /// Accessibility value: the subtitle always, plus the cache wording when cached, so the
@@ -1446,9 +1499,15 @@ enum CommandCodeCardPresentation {
     static func accessibilitySubtitle(connection: ProviderConnectionState,
                                       planName: String?,
                                       lastSuccessAt: Date?,
-                                      planFreshness: ProviderUsageComponentFreshness? = nil) -> String {
+                                      planFreshness: ProviderUsageComponentFreshness? = nil,
+                                      failure: ProviderFailure? = nil) -> String {
         let planIsCached = planFreshness?.isCached == true
-        let base = subtitle(connection: connection, planName: planName, planIsCached: planIsCached)
+        let base = subtitle(connection: connection, planName: planName,
+                            planIsCached: planIsCached, failure: failure)
+        if connection == .stale, let failure, failure.isAuthenticationFailure {
+            let last = lastSuccessAt.map { "上次成功 \(UsageFormatting.shortDateTime($0))" } ?? "成功时间未知"
+            return "\(base)，\(last)"
+        }
         if connection == .stale { return "\(base)，\(cacheHelpText(lastSuccessAt: lastSuccessAt))" }
         guard planIsCached else { return base }
         return "\(base)，\(componentCacheHelpText(name: "套餐", freshness: planFreshness, fallback: lastSuccessAt))"

@@ -8,11 +8,23 @@ public struct AntigravityAccountState: Identifiable, Equatable {
     public var isCached = true
     public var isFetching = false
     public var failure: ProviderFailure?
+    public var needsCLIRepair = false
+    public var isFiring = false
+    public var fireStatus: String?
+    var canFire: Bool {
+        guard !isFetching, !isFiring, !isCached, !needsCLIRepair, failure == nil, !account.disabled,
+              let snapshot, snapshot.accountIdentity == account.identity,
+              let primary = QuotaPresentation.primaryGroup(snapshot.groups) else { return false }
+        return primary.buckets.contains { $0.kind == .fiveHour && ($0.remainingFraction ?? 0) > 0 }
+            && !primary.buckets.contains { $0.kind == .weekly && $0.remainingFraction == 0 }
+    }
     public var id: String { account.id }
     public var hasCachedData: Bool { isCached && snapshot != nil }
     public var statusText: String {
         if account.disabled { return "账号已停用" }
+        if isFiring { return "点火中…" }
         if isFetching { return snapshot == nil ? "正在读取额度…" : "正在刷新，显示上次数据" }
+        if needsCLIRepair { return "官方 CLI 需要修复" }
         if let failure { return (snapshot == nil ? "" : "缓存 · ") + failure.displayText }
         if snapshot == nil { return "额度暂不可用" }
         return isCached ? "缓存 · 上次额度" : "额度已更新"
@@ -31,6 +43,7 @@ public final class AntigravityModel: ObservableObject {
     @Published public private(set) var isPreparingCLI = false
     let store: AntigravityProfileStore
     let registry: AccountRegistry?
+    private let fireService: GeminiFiring
     private let reader: AntigravityUsageReading
     private let defaults: UserDefaults
     private var tasks: [UUID: Task<Void, Never>] = [:]
@@ -48,7 +61,8 @@ public final class AntigravityModel: ObservableObject {
 
     public init(credentials: ProviderCredentialStoring = KeychainCredentialStore(), defaults: UserDefaults = .standard,
                 store: AntigravityProfileStore = AntigravityProfileStore(),
-                reader: AntigravityUsageReading = AntigravityUsageService(), registry: AccountRegistry? = nil, migrateLegacy: Bool = true) {
+                reader: AntigravityUsageReading = AntigravityUsageService(), fireService: GeminiFiring = AntigravityUsageService(), registry: AccountRegistry? = nil, migrateLegacy: Bool = true) {
+        self.fireService = fireService
         self.registry = registry
         self.store = store; self.reader = reader; self.defaults = defaults
         names = defaults.dictionary(forKey: Self.namesKey) as? [String: String] ?? [:]
@@ -108,8 +122,12 @@ public final class AntigravityModel: ObservableObject {
         isPreparingCLI = true; feedback = "正在从 Google 官方准备 CLI…"
         installTask = Task { [weak self] in
             guard let self else { return }
-            do { try await AntigravityCLIInstaller.install(); feedback = "官方 CLI 已准备，可以登录账号" }
-            catch { feedback = "官方 CLI 准备失败，请检查网络、磁盘或签名兼容性" }
+            do {
+                try await AntigravityCLIInstaller.install()
+                feedback = "官方 CLI 已准备，可以登录账号"
+                let affected = Set(accounts.filter(\.needsCLIRepair).map(\.id))
+                if !affected.isEmpty { refresh(force: true, accountIDs: affected) }
+            } catch { feedback = "官方 CLI 准备失败，请检查网络、磁盘或签名兼容性" }
             isPreparingCLI = false; installTask = nil
         }
     }
@@ -189,7 +207,7 @@ public final class AntigravityModel: ObservableObject {
     public func start(accountIDs: Set<String>? = nil) { stopped = false; refresh(force: false, accountIDs: accountIDs) }
     public func stop() {
         stopped = true; epoch = UUID(); tasks.values.forEach { $0.cancel() }; tasks = [:]; pending = []
-        for index in accounts.indices { accounts[index].isFetching = false }
+        for index in accounts.indices { accounts[index].isFetching = false; accounts[index].isFiring = false }
         cancelLogin(); installTask?.cancel(); updateRefreshing()
     }
     /// Reads connections on the model's own freshness rule. `accountIDs` (a set of emails)
@@ -211,17 +229,54 @@ public final class AntigravityModel: ObservableObject {
                     } ?? false
                 if !crossedReset { continue }
             }
-            launch(connection, now: now, force: force)
+            launch(connection, now: now)
         }
     }
-    private func launch(_ connection: AntigravityConnection, now: Date, force: Bool) {
+    // Called only by the positive button in the per-account confirmation dialog.
+    func confirmFire(_ account: AntigravityAccount) {
+        guard !stopped, let connection = connections.first(where: { $0.account == account }),
+              activeLoginSlot != connection.slot, tasks[connection.uuid] == nil,
+              registry?.accounts.first(where: { $0.googleUUID == connection.uuid })?.removalPending != true,
+              let index = accounts.firstIndex(where: { $0.account == account }), accounts[index].canFire else { return }
+        let id = connection.uuid, currentEpoch = epoch
+        accounts[index].isFiring = true
+        accounts[index].fireStatus = "正在发送最小请求…"
+        tasks[id] = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            let status: String
+            var repair = false
+            do {
+                try await fireService.fireOnce(connection: connection, home: store.home(id))
+                status = "请求成功，窗口以额度条为准"
+            } catch is AntigravityCLILocator.Failure {
+                repair = true
+                status = "请更新官方组件后点火"
+            } catch AntigravityCLIProcess.Failure.rateLimited {
+                status = "请求受限，请稍后再试"
+            } catch {
+                status = "点火未确认，请核对额度"
+            }
+            guard epoch == currentEpoch, !stopped, !Task.isCancelled, connections.contains(connection),
+                  let current = accounts.firstIndex(where: { $0.account == account }) else { return }
+            accounts[current].isFiring = false
+            accounts[current].fireStatus = status
+            accounts[current].needsCLIRepair = repair
+            tasks[id] = nil
+            pending.remove(id)
+            if !repair { refresh(force: true, accountIDs: [connection.email]) }
+            updateRefreshing()
+        }
+        updateRefreshing()
+    }
+
+    private func launch(_ connection: AntigravityConnection, now: Date) {
         let id = connection.uuid, currentEpoch = epoch
         attempts[id] = now
         if let index = accounts.firstIndex(where: { $0.id == connection.email }) { accounts[index].isFetching = true }
         tasks[id] = Task { [weak self] in
             guard let self else { return }
             let result: Result<AntigravitySnapshot, Error>
-            let previousPlan = force ? nil : accounts.first { $0.id == connection.email }?.snapshot?.plan
+            let previousPlan = accounts.first { $0.id == connection.email }?.snapshot?.plan
             do {
                 result = .success(try await reader.read(connection: connection, home: store.home(id),
                                                         previousPlan: previousPlan))
@@ -230,6 +285,7 @@ public final class AntigravityModel: ObservableObject {
             guard epoch == currentEpoch, !stopped, !Task.isCancelled, registry?.accounts.first(where: { $0.googleSlot == connection.slot.rawValue })?.removalPending != true, connections.contains(connection),
                   let index = accounts.firstIndex(where: { $0.id == connection.email }) else { return }
             accounts[index].isFetching = false
+            accounts[index].needsCLIRepair = false
             switch result {
             case .success(let snapshot):
                 if snapshot.accountIdentity == connection.account.identity {
@@ -247,17 +303,21 @@ public final class AntigravityModel: ObservableObject {
                         // No fabricated Retry-After: an absent duration uses the normal five-minute cadence.
                         if let retryAfter, retryAfter.isFinite, retryAfter > 0 { retryUntil[id] = Date().addingTimeInterval(retryAfter) }
                         pending.remove(id)
+                    case .transientNetwork: failure = .networkUnreachable
                     case .timedOut: failure = .timedOut
                     case .cancelled: failure = .cancelled
                     case .invalidReport, .outputTooLarge: failure = .structureUnsupported
                     default: failure = .other
                     }
+                } else if error is AntigravityCLILocator.Failure {
+                    accounts[index].needsCLIRepair = true
+                    failure = .other
                 } else { failure = error as? ProviderFailure ?? .other }
                 accounts[index].failure = failure; accounts[index].isCached = true
                 if failure.isAuthenticationFailure { suspended.insert(id) }
             }
             persist(); tasks[id] = nil; updateRefreshing()
-            if pending.remove(id) != nil && !suspended.contains(id) && registry?.accounts.first(where: { $0.googleSlot == connection.slot.rawValue })?.removalPending != true { launch(connection, now: Date(), force: true) }
+            if pending.remove(id) != nil && !suspended.contains(id) && registry?.accounts.first(where: { $0.googleSlot == connection.slot.rawValue })?.removalPending != true { launch(connection, now: Date()) }
         }
         updateRefreshing()
     }

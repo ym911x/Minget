@@ -2,7 +2,17 @@ import XCTest
 @testable import UsageMonitorApp
 @testable import UsageMonitorCore
 
-private actor OfficialFixtureReader: AntigravityUsageReading {
+private actor OfficialFixtureReader: AntigravityUsageReading, GeminiFiring {
+    var fires: [UUID] = []
+    var fireTimesOut = false
+    func simulateTimeout() { fireTimesOut = true }
+    func fireOnce(connection: AntigravityConnection, home: URL) async throws {
+        XCTAssertEqual(home.lastPathComponent, connection.uuid.uuidString)
+        fires.append(connection.uuid)
+        if fireTimesOut { throw AntigravityCLIProcess.Failure.timedOut }
+    }
+    var fireable = false
+    func enableFiveHour() { fireable = true }
     var counts: [UUID: Int] = [:]
     var failures: [UUID: ProviderFailure] = [:]
     var cliFailures: [UUID: AntigravityCLIProcess.Failure] = [:]
@@ -24,6 +34,10 @@ private actor OfficialFixtureReader: AntigravityUsageReading {
         {"status":"SUCCESS","num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"command":{"name":"usage","data":{"groups":[{"name":"Synthetic","buckets":[{"id":"5h","window":"5h","remaining_fraction":0}]}]}}}
         """.utf8)
         var groups = try AntigravityCLIReport.parse(data)
+        if fireable {
+            groups = [.init(id: "gemini", label: "Gemini Models", models: [], buckets: [
+                .init(id: "five", label: "5h", window: "5h", remainingFraction: 1, resetsAt: nil)])]
+        }
         if let reset = resets[connection.uuid] {
             groups = groups.map { group in
                 AntigravityQuotaGroup(id: group.id, label: group.label, models: group.models,
@@ -56,9 +70,36 @@ final class AntigravityOfficialModelTests: XCTestCase {
         }
         func cleanup() { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
         @MainActor func model(_ reader: OfficialFixtureReader) -> AntigravityModel {
-            AntigravityModel(credentials: InMemoryCredentialStore(), defaults: defaults, store: store, reader: reader, migrateLegacy: false)
+            AntigravityModel(credentials: InMemoryCredentialStore(), defaults: defaults, store: store, reader: reader, fireService: reader, migrateLegacy: false)
         }
     }
+    func testOnlyConfirmedAccountFiresAndReadbackCannotReplayPrompt() async throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let reader = OfficialFixtureReader()
+        let model = f.model(reader)
+        model.confirmFire(f.a.account)
+        await reader.enableFiveHour()
+        model.start()
+        await settle(model)
+        let before = await reader.fires
+        XCTAssertTrue(before.isEmpty)
+        model.confirmFire(f.a.account)
+        model.confirmFire(f.a.account)
+        XCTAssertTrue(model.accounts[0].isFiring)
+        await settle(model)
+        let sent = await reader.fires, a = await reader.count(f.a.uuid), b = await reader.count(f.b.uuid)
+        XCTAssertEqual(sent, [f.a.uuid])
+        XCTAssertEqual(a, 2)
+        XCTAssertEqual(b, 1)
+        XCTAssertTrue(model.accounts[0].fireStatus?.contains("请求成功") == true)
+        await reader.simulateTimeout()
+        model.confirmFire(f.b.account)
+        await settle(model)
+        let final = await reader.fires
+        XCTAssertEqual(final, [f.a.uuid, f.b.uuid])
+        XCTAssertTrue(model.accounts[1].fireStatus?.contains("未确认") == true)
+    }
+
     private func settle(_ model: AntigravityModel) async {
         for _ in 0..<200 {
             if !model.isRefreshing { return }

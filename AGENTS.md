@@ -23,14 +23,16 @@ Codex 默认直接负责项目组织、架构、应用代码、测试、构建�
 
 Google / Antigravity 的当前路线仅允许 Google 官方 CLI 在 Minget 自建的隔离 `HOME` 和 appdata 内管理授权。Minget 不打开、解析、复制认证文件，不读取现有浏览器会话，不自行创建 OAuth 客户端或直接调用 Google 内部额度端点。官方 CLI 内置 `/usage` 可用于只读验证。正式身份、真实取数和后台限制必须保留实际验收证据；未通过本机真实验收不替换安装版。跨设备验收若由用户明确延期，记录为待验收，不得记为通过。昨日 CLIProxyAPI 路径仅保留为历史原型，不能作为本轮交付或退路。
 
-Command Code 点火是经用户明确授权的唯一例外：Minget 可将应用 Keychain 中的 Command Code API Key 仅传给官方 `command-code` CLI，用于用户手动确认或用户已勾选的定时点火。该路径必须使用固定最小请求、禁用 CLI 自动更新、session 和 skills，使用隔离 `HOME`，不保存或记录输出。应用 HTTP 网络层仍只允许白名单只读用量端点，不得直接调用模型端点。
+Gemini 手动点火经用户明确授权。仅允许点击指定账号的「5 小时点火」并二次确认后，通过该账号隔离环境的 Google 官方 CLI 发送一次固定最小 Gemini 请求。禁止定时点火、失败重发和记录模型输出。完成后只读刷新，不代替用户点火验收。
+
+Command Code 点火经用户明确授权：Minget 可将应用 Keychain 中的 Command Code API Key 仅传给官方 `command-code` CLI，用于用户手动确认或用户已勾选的定时点火。该路径必须使用固定最小请求、禁用 CLI 自动更新、session 和 skills，使用隔离 `HOME`，不保存或记录输出。应用 HTTP 网络层仍只允许白名单只读用量端点，不得直接调用模型端点。
 
 以下行为禁止：
 
 1. 读取、显示或修改全局 Claude 或 Codex 配置与认证文件，包括 `~/.codex/auth.json`。
 2. 读取任何现有浏览器的 Cookie、密码或会话。
 3. 把凭证写入源码、UserDefaults、日志、测试快照或文档。API Key 只能进入 macOS Keychain。
-4. 用模型请求验证任何 Key。除上述 Command Code 点火例外外，不得发起模型请求；应用网络层不得调用 chat/completions 或其他模型端点。
+4. 用模型请求验证任何 Key。除上述 Command Code 和 Gemini 点火例外外，不得发起模型请求；应用网络层不得调用 chat/completions 或其他模型端点。
 5. 向第三方发送凭证。带认证的请求必须拒绝跨域重定向。
 6. 用 mock、估算值或错误字段冒充真实余额。接口口径未确认时不显示数字。
 

@@ -137,7 +137,7 @@ public final class AccountRegistry: @unchecked Sendable {
                       return row.credentialAccount == api.rawValue + ".api-key." + row.id || (row.id == api.rawValue && row.credentialAccount == api.rawValue + ".api-key")
                   }
                   if row.platform == .google {
-                      return row.googleEmail != nil && row.googleSlot != nil && row.googleUUID != nil && row.googleVersion == AntigravityCLILocator.version && row.googleEmail.flatMap(AntigravityTerminal.normalizedEmail) == row.googleEmail
+                      return row.googleEmail != nil && row.googleSlot != nil && row.googleUUID != nil && AntigravityCLILocator.supportedVersions.contains(row.googleVersion ?? "") && row.googleEmail.flatMap(AntigravityTerminal.normalizedEmail) == row.googleEmail
                   }
                   return true
               }),

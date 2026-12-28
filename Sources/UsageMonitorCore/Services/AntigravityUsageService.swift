@@ -29,8 +29,46 @@ public extension AntigravityUsageReading {
     }
 }
 
-public struct AntigravityUsageService: AntigravityUsageReading {
+public protocol GeminiFiring: Sendable {
+    func fireOnce(connection: AntigravityConnection, home: URL) async throws
+}
+
+public struct AntigravityUsageService: AntigravityUsageReading, GeminiFiring {
+    public func fireOnce(connection: AntigravityConnection, home: URL) async throws {
+        let expected = AntigravityProfileStore().home(connection.uuid)
+        guard home.path == expected.path, home.path == home.resolvingSymlinksInPath().path else {
+            throw AntigravityCLIProcess.Failure.invalidEnvironment
+        }
+        let cancellation = AntigravityCancellation()
+        try await withTaskCancellationHandler(operation: {
+            try Task.checkCancellation()
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    guard cancellation.begin() else { continuation.resume(throwing: CancellationError()); return }
+                    defer { cancellation.finish() }
+                    let environment = AntigravityCLIEnvironment(executable: AntigravityCLILocator.executable, home: home)
+                    let process = AntigravityCLIProcess(executable: environment.executable, home: home,
+                        appData: environment.appData, workingDirectory: environment.workspace, timeout: 40)
+                    continuation.resume(with: Result { try process.fireOnce(isCancelled: cancellation.value) })
+                }
+            }
+        }, onCancel: { cancellation.cancel() })
+    }
+
     public init() {}
+
+    // Retry only idempotent reads. A new process gets its own bounded deadline.
+    static func readQuota<T>(isCancelled: () -> Bool, attempt: () throws -> T) throws -> T {
+        do { return try attempt() }
+        catch let failure as AntigravityCLIProcess.Failure where failure == .timedOut || failure == .transientNetwork {
+            for _ in 0..<10 {
+                if isCancelled() { throw CancellationError() }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+            guard !isCancelled() else { throw CancellationError() }
+            return try attempt()
+        }
+    }
     public func read(connection: AntigravityConnection, home: URL, previousPlan: AntigravityPlanObservation?) async throws -> AntigravitySnapshot {
         let cancellation = AntigravityCancellation()
         return try await withTaskCancellationHandler(operation: {
@@ -44,8 +82,11 @@ public struct AntigravityUsageService: AntigravityUsageReading {
                         guard !cancellation.value() else { throw CancellationError() }
                         // A committed profile must already exist. Never recreate one after disconnect.
                         guard FileManager.default.fileExists(atPath: home.path) else { throw AntigravityCLIProcess.Failure.invalidEnvironment }
-                        let output = try AntigravityCLIProcess(executable: environment.executable, home: environment.home,
-                            appData: environment.appData, workingDirectory: environment.workspace).run(isCancelled: cancellation.value)
+                        let process = AntigravityCLIProcess(executable: environment.executable, home: environment.home,
+                            appData: environment.appData, workingDirectory: environment.workspace, timeout: 12)
+                        let output = try Self.readQuota(isCancelled: cancellation.value) {
+                            try process.run(isCancelled: cancellation.value)
+                        }
                         let fetchedAt = Date()
                         let plan: AntigravityPlanObservation
                         if let previousPlan, previousPlan.isRecent(at: fetchedAt) {
